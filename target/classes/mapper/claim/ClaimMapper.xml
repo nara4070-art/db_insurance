@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.dbinc.sample.domain.claim.mapper.ClaimMapper">
+
+    <!-- ============================================================
+         ResultMap: TB_CLAIM → ClaimResponseDto
+         컬럼명(스네이크) ↔ 필드명(카멜) 명시 매핑
+    ============================================================ -->
+    <resultMap id="claimResultMap" type="com.dbinc.sample.domain.claim.dto.ClaimResponseDto">
+        <id     column="CLAIM_SEQ"     property="claimSeq"/>
+        <result column="POLICY_SEQ"    property="policySeq"/>
+        <result column="CLAIM_DT"      property="claimDt"/>
+        <result column="RECEIPT_DTM"   property="receiptDtm"/>
+        <result column="STATUS_CD"     property="statusCd"/>
+        <result column="CLAIM_AMT"     property="claimAmt"/>
+        <result column="APPROVE_AMT"   property="approveAmt"/>
+        <result column="GRADE_CD"      property="gradeCd"/>
+        <result column="DISCOUNT_RATE" property="discountRate"/>
+        <result column="REASON_DESC"   property="reasonDesc"/>
+        <result column="REVIEW_DTM"    property="reviewDtm"/>
+        <result column="REVIEWER_ID"   property="reviewerId"/>
+        <result column="REG_DTM"       property="regDtm"/>
+        <result column="REG_ID"        property="regId"/>
+        <result column="UPD_DTM"       property="updDtm"/>
+        <result column="UPD_ID"        property="updId"/>
+    </resultMap>
+
+    <!-- ============================================================
+         INSERT: 클레임 접수 등록
+         - PK: SEQ_CLAIM.NEXTVAL (Oracle 시퀀스, VALUES에 직접 사용)
+         - STATUS_CD: 'RECEIPT' (서비스 레이어에서 설정)
+         - GRADE_CD, DISCOUNT_RATE: 서비스 레이어에서 스냅샷 설정
+         - RECEIPT_DTM, REG_DTM, UPD_DTM: SYSDATE 사용 (MySQL NOW() 금지)
+         ※ INSERT 후 PK 조회는 selectClaimCurrval 사용 (SEQ_CLAIM.CURRVAL)
+    ============================================================ -->
+    <insert id="insertClaim" parameterType="com.dbinc.sample.domain.claim.dto.ClaimRequestDto">
+        INSERT INTO TB_CLAIM (
+            CLAIM_SEQ
+          , POLICY_SEQ
+          , CLAIM_DT
+          , RECEIPT_DTM
+          , STATUS_CD
+          , CLAIM_AMT
+          , GRADE_CD
+          , DISCOUNT_RATE
+          , REASON_DESC
+          , REG_DTM
+          , REG_ID
+          , UPD_DTM
+          , UPD_ID
+        ) VALUES (
+            SEQ_CLAIM.NEXTVAL
+          , #{policySeq}
+          , #{claimDt}
+          , SYSDATE
+          , #{statusCd}
+          , #{claimAmt}
+          , #{gradeCd}
+          , #{discountRate}
+          , #{reasonDesc}
+          , SYSDATE
+          , #{regId}
+          , SYSDATE
+          , #{regId}
+        )
+    </insert>
+
+    <!-- ============================================================
+         SELECT: 방금 INSERT된 클레임 PK 조회
+         - SEQ_CLAIM.CURRVAL: 현재 세션에서 마지막으로 채번된 시퀀스 값
+         - insertClaim 직후 동일 트랜잭션 내에서만 호출해야 한다
+    ============================================================ -->
+    <select id="selectClaimCurrval" resultType="long">
+        SELECT SEQ_CLAIM.CURRVAL FROM DUAL
+    </select>
+
+    <!-- ============================================================
+         SELECT: 클레임 단건 조회 (CLAIM_SEQ 기준)
+    ============================================================ -->
+    <select id="selectClaimBySeq" parameterType="long" resultMap="claimResultMap">
+        SELECT CLAIM_SEQ
+             , POLICY_SEQ
+             , CLAIM_DT
+             , RECEIPT_DTM
+             , STATUS_CD
+             , CLAIM_AMT
+             , APPROVE_AMT
+             , GRADE_CD
+             , DISCOUNT_RATE
+             , REASON_DESC
+             , REVIEW_DTM
+             , REVIEWER_ID
+             , REG_DTM
+             , REG_ID
+             , UPD_DTM
+             , UPD_ID
+          FROM TB_CLAIM
+         WHERE CLAIM_SEQ = #{claimSeq}
+    </select>
+
+    <!-- ============================================================
+         SELECT: 계약별 클레임 목록 조회 (POLICY_SEQ 기준)
+         - 접수일시(RECEIPT_DTM) 내림차순 정렬
+    ============================================================ -->
+    <select id="selectClaimsByPolicySeq" parameterType="long" resultMap="claimResultMap">
+        SELECT CLAIM_SEQ
+             , POLICY_SEQ
+             , CLAIM_DT
+             , RECEIPT_DTM
+             , STATUS_CD
+             , CLAIM_AMT
+             , APPROVE_AMT
+             , GRADE_CD
+             , DISCOUNT_RATE
+             , REASON_DESC
+             , REVIEW_DTM
+             , REVIEWER_ID
+             , REG_DTM
+             , REG_ID
+             , UPD_DTM
+             , UPD_ID
+          FROM TB_CLAIM
+         WHERE POLICY_SEQ = #{policySeq}
+         ORDER BY RECEIPT_DTM DESC
+    </select>
+
+    <!-- ============================================================
+         INSERT: 감사 로그 등록 (TB_AUDIT_LOG)
+         - PK: SEQ_AUDIT_LOG.NEXTVAL
+         - ACTION_CD: 'INSERT' (클레임 접수 시 고정)
+         - TARGET_TABLE: 'TB_CLAIM'
+         - BEFORE_DATA: NULL (신규 등록이므로 변경 전 데이터 없음)
+         - AFTER_DATA: 서비스 레이어에서 JSON 문자열로 전달
+         - CHG_DTM, REG_DTM, UPD_DTM: SYSDATE 자동 설정
+    ============================================================ -->
+    <insert id="insertAuditLog">
+        INSERT INTO TB_AUDIT_LOG (
+            AUDIT_LOG_SEQ
+          , ACTION_CD
+          , TARGET_TABLE
+          , TARGET_SEQ
+          , BEFORE_DATA
+          , AFTER_DATA
+          , CHG_DTM
+          , CHG_ID
+          , REG_DTM
+          , REG_ID
+          , UPD_DTM
+          , UPD_ID
+        ) VALUES (
+            SEQ_AUDIT_LOG.NEXTVAL
+          , 'INSERT'
+          , 'TB_CLAIM'
+          , #{targetSeq}
+          , NULL
+          , #{afterData}
+          , SYSDATE
+          , #{chgId}
+          , SYSDATE
+          , #{chgId}
+          , SYSDATE
+          , #{chgId}
+        )
+    </insert>
+
+</mapper>

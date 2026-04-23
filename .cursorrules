@@ -1,0 +1,99 @@
+# ============================================================
+# DB Inc. 보험 계약 관리 시스템 — AI 코딩 규칙
+# 이 파일은 Cursor가 자동으로 읽는다. 수정하면 즉시 적용된다.
+# ============================================================
+
+# [프로젝트 개요]
+# AI가 이 프로젝트를 이해하는 첫 번째 정보다.
+이 프로젝트는 DB손해보험 계열사의 보험 계약 관리 시스템이다.
+Java 11 + Spring Boot 2.7 + MyBatis 3.5 + Oracle 19c 환경이다.
+
+# [기술 스택]
+언어: Java 11
+프레임워크: Spring Boot 2.7, MyBatis 3.5
+DB: Oracle 19c
+빌드: Maven
+테스트: JUnit5, Mockito
+형상관리: GitLab
+
+# [아키텍처]
+# AI가 레이어를 구분해서 코드를 만들도록 지시한다.
+Layered Architecture: Controller → Service → Repository(Mapper) → DB
+비즈니스 로직은 Service 레이어에만 위치한다
+Repository는 DB 접근만 담당한다 (비즈니스 로직 금지)
+
+# [도메인 용어]
+# 이게 없으면 AI가 임의로 변수명을 만든다.
+계약자(CONTRACTOR): 보험료를 납입하는 사람
+피보험자(INSURED): 보험의 대상이 되는 사람
+보험증권(POLICY): 고유 POLICY_NO, PK는 POLICY_SEQ
+납입주기(PAYMENT_CYCLE): M(월납)/Q(분기납)/S(반납)/Y(연납)
+고객등급(GRADE_CD): BASIC/SILVER/GOLD/VIP
+클레임(CLAIM): 보험금 청구
+
+# [테이블 명명 규칙]
+테이블: TB_[엔티티] 대문자 스네이크 (TB_POLICY, TB_CUSTOMER)
+PK: [테이블약어]_SEQ
+공통 감사 컬럼: REG_DTM, UPD_DTM, REG_ID, UPD_ID
+
+# [Oracle 전용 규칙 — 위반 시 운영 장애 발생]
+# 이 규칙이 없으면 AI가 MySQL 문법을 생성한다. 가장 자주 틀리는 부분이다.
+날짜 함수: SYSDATE, ADD_MONTHS, TO_DATE (MySQL NOW(), DATE_ADD 절대 금지)
+페이징: ROW_NUMBER() OVER() (MySQL LIMIT 절대 금지)
+시퀀스: SEQ_[테이블약어].NEXTVAL (MySQL AUTO_INCREMENT 절대 금지)
+NULL 처리: NVL() (MySQL IFNULL() 금지)
+
+# [MyBatis 규칙]
+파라미터 바인딩: #{} 사용 필수
+${} 절대 금지 — SQL Injection 위험
+
+# [코드 품질 규칙]
+패키지: com.dbinc.sample.[도메인].controller/service/repository/dto/exception
+응답: CommonResponse<T> wrapper 사용
+예외: [도메인]Exception extends RuntimeException
+로깅: SLF4J @Slf4j 사용 (System.out.println 금지)
+트랜잭션: Service에 @Transactional 적용
+null 처리: Optional 또는 명시적 null 체크 필수
+메서드 길이: 30줄 이내
+파라미터: 4개 초과 시 DTO로 묶기
+BigDecimal 비교: compareTo() 사용 (equals() 금지)
+
+# [AI 응답 규칙]
+코드 생성 전 변경될 파일 목록을 먼저 알려준다
+Oracle 문법만 사용한다 (MySQL 문법 사용 시 즉시 수정 요청)
+기존 코드 수정 시 수정 이유를 주석으로 남긴다
+
+# [도메인 용어 추가 — PRD §2]
+수익자(BENEFICIARY): 보험금을 받는 사람. TB_CUSTOMER에서 역할로 구분
+설계사(AGENT): 보험 계약 중개인. PK: AGENT_SEQ, 업무 식별자: AGENT_NO
+
+# [고객 등급 할인율 — fall-through 규칙 PRD §3.1]
+VIP   : 할인율 10% — 가입 5년 이상 + 무클레임 필수 + 연 보험료 1,000만원 이상
+GOLD  : 할인율  5% — 가입 3년 이상 + 무클레임 필수
+SILVER: 할인율  3% — 가입 1년 이상
+BASIC : 할인율  0% — 기본값 (조건 없음)
+fall-through: 상위 등급 조건 불충족 시 즉시 하위 등급 할인율 적용
+클레임 접수 시 GRADE_CD + DISCOUNT_RATE 를 TB_CLAIM 에 반드시 스냅샷 저장
+
+# [계약 상태(STATUS_CD) 흐름 — PRD §3.3]
+ACTIVE    → GRACE     : 납입 기한 초과 (유예기간 시작)
+GRACE     → LAPSED    : 유예기간 30일 초과 시 자동 실효 (배치)
+ACTIVE    → EXPIRED   : 만기 도달 + AUTO_RENEW_YN = 'N'
+EXPIRED   → ACTIVE    : AUTO_RENEW_YN = 'Y' 만기 당일 자동 갱신 + 등급 재산정 후 새 DISCOUNT_RATE 적용
+ACTIVE/GRACE → CANCELLED : 계약자 요청 해지
+
+# [클레임 처리 규칙 — PRD §3.2]
+접수 즉시 STATUS_CD = 'RECEIPT' 로 저장
+동일 POLICY_SEQ 에 RECEIPT 상태 클레임 존재 시 신규 접수 ClaimException 발생
+심사 완료: APPROVED 또는 REJECTED 로만 전이 가능
+APPROVED 시 이메일 + SMS 자동 발송 필수 (TB_NOTIFICATION 기록)
+
+# [납입 및 알림 배치 트리거 규칙 — PRD §3.3 §3.4]
+납입 기한 7일 전  : SMS/이메일 납입 안내 배치 발송
+납입 기한 초과    : TB_PAYMENT.STATUS_CD = 'OVERDUE', TB_POLICY.STATUS_CD = 'GRACE' 전환
+유예기간 30일 초과 : TB_POLICY.STATUS_CD = 'LAPSED' 배치
+만기 30일 전      : 갱신 안내 알림 배치 발송
+
+# [금액 컬럼 타입 규칙]
+Oracle: 보험료·클레임·납입 금액 컬럼 NUMBER(15,2) 사용 (FLOAT / DECIMAL 금지)
+Java : 금액 필드는 BigDecimal 필수 (double / float 금지)

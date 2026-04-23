@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.dbinc.sample.domain.payment.mapper.PaymentMapper">
+
+    <!-- ============================================================
+         ResultMap: TB_PAYMENT → PaymentResponseDto
+         컬럼명(스네이크) ↔ 필드명(카멜) 명시 매핑
+    ============================================================ -->
+    <resultMap id="paymentResultMap" type="com.dbinc.sample.domain.payment.dto.PaymentResponseDto">
+        <id     column="PAYMENT_SEQ"   property="paymentSeq"/>
+        <result column="POLICY_SEQ"    property="policySeq"/>
+        <result column="DUE_DTM"       property="dueDtm"/>
+        <result column="PAY_DTM"       property="payDtm"/>
+        <result column="PAY_AMT"       property="payAmt"/>
+        <result column="STATUS_CD"     property="statusCd"/>
+        <result column="PAY_METHOD_CD" property="payMethodCd"/>
+        <result column="REG_DTM"       property="regDtm"/>
+        <result column="REG_ID"        property="regId"/>
+        <result column="UPD_DTM"       property="updDtm"/>
+        <result column="UPD_ID"        property="updId"/>
+    </resultMap>
+
+    <!-- ============================================================
+         SQL: 공통 컬럼 목록 (SELECT 재사용)
+    ============================================================ -->
+    <sql id="paymentColumns">
+        PAYMENT_SEQ
+      , POLICY_SEQ
+      , DUE_DTM
+      , PAY_DTM
+      , PAY_AMT
+      , STATUS_CD
+      , PAY_METHOD_CD
+      , REG_DTM
+      , REG_ID
+      , UPD_DTM
+      , UPD_ID
+    </sql>
+
+    <!-- ============================================================
+         SQL: 납입 이력 동적 검색 조건
+         - policySeq : 필수 (FK, 계약 PK)
+         - statusCd  : 선택 (UNPAID / PAID / OVERDUE)
+    ============================================================ -->
+    <sql id="paymentSearchCondition">
+        <where>
+            <if test="policySeq != null">
+                AND POLICY_SEQ = #{policySeq}
+            </if>
+            <if test="statusCd != null and statusCd != ''">
+                AND STATUS_CD = #{statusCd}
+            </if>
+        </where>
+    </sql>
+
+    <!-- ============================================================
+         INSERT: 납입 이력 등록
+         - PK     : SEQ_PAYMENT.NEXTVAL
+         - STATUS_CD 초기값 : 'UNPAID' (서비스 레이어에서 설정)
+         - DUE_DTM : 납입 기한일 (서비스 레이어에서 계산 후 전달)
+         - REG_DTM, UPD_DTM : SYSDATE 자동 설정
+    ============================================================ -->
+    <insert id="insertPayment" parameterType="com.dbinc.sample.domain.payment.dto.PaymentRequestDto">
+        INSERT INTO TB_PAYMENT (
+            PAYMENT_SEQ
+          , POLICY_SEQ
+          , DUE_DTM
+          , STATUS_CD
+          , PAY_METHOD_CD
+          , REG_DTM
+          , REG_ID
+          , UPD_DTM
+          , UPD_ID
+        ) VALUES (
+            SEQ_PAYMENT.NEXTVAL
+          , #{policySeq}
+          , #{dueDtm}
+          , #{statusCd}
+          , #{payMethodCd}
+          , SYSDATE
+          , #{regId}
+          , SYSDATE
+          , #{regId}
+        )
+    </insert>
+
+    <!-- ============================================================
+         SELECT: 납입 단건 조회 (PAYMENT_SEQ 기준)
+    ============================================================ -->
+    <select id="selectPaymentBySeq" parameterType="long" resultMap="paymentResultMap">
+        SELECT
+            <include refid="paymentColumns"/>
+          FROM TB_PAYMENT
+         WHERE PAYMENT_SEQ = #{paymentSeq}
+    </select>
+
+    <!-- ============================================================
+         SELECT: 납입 이력 목록 페이징 조회
+         - Oracle ROW_NUMBER() OVER() 기반 페이징 (MyBatis 3.5 / Oracle 19c)
+         - 파라미터: PaymentSearchDto
+             · policySeq  (필수) — FK, 계약 PK
+             · statusCd   (선택) — UNPAID / PAID / OVERDUE 필터
+             · startRow   (필수) — 시작 행 번호 ((pageNum-1)*pageSize + 1)
+             · endRow     (필수) — 종료 행 번호 (pageNum*pageSize)
+         - 정렬: DUE_DTM DESC (최신 납입 기한 순)
+    ============================================================ -->
+    <select id="selectPaymentsByPolicySeq"
+            parameterType="com.dbinc.sample.domain.payment.dto.PaymentSearchDto"
+            resultMap="paymentResultMap">
+        SELECT
+            PAYMENT_SEQ
+          , POLICY_SEQ
+          , DUE_DTM
+          , PAY_DTM
+          , PAY_AMT
+          , STATUS_CD
+          , PAY_METHOD_CD
+          , REG_DTM
+          , REG_ID
+          , UPD_DTM
+          , UPD_ID
+          FROM (
+                SELECT
+                    PAYMENT_SEQ
+                  , POLICY_SEQ
+                  , DUE_DTM
+                  , PAY_DTM
+                  , PAY_AMT
+                  , STATUS_CD
+                  , PAY_METHOD_CD
+                  , REG_DTM
+                  , REG_ID
+                  , UPD_DTM
+                  , UPD_ID
+                  , ROW_NUMBER() OVER (ORDER BY DUE_DTM DESC) AS RN
+                  FROM TB_PAYMENT
+                <where>
+                    <if test="policySeq != null">
+                        AND POLICY_SEQ = #{policySeq}
+                    </if>
+                    <if test="statusCd != null and statusCd != ''">
+                        AND STATUS_CD = #{statusCd}
+                    </if>
+                </where>
+               )
+         WHERE RN BETWEEN #{startRow} AND #{endRow}
+    </select>
+
+    <!-- ============================================================
+         SELECT COUNT: 페이징 전체 건수 조회
+         - selectPaymentsByPolicySeq 와 동일한 검색 조건 사용
+         - 파라미터: PaymentSearchDto (startRow, endRow 미사용)
+    ============================================================ -->
+    <select id="countPaymentsByPolicySeq"
+            parameterType="com.dbinc.sample.domain.payment.dto.PaymentSearchDto"
+            resultType="int">
+        SELECT COUNT(*)
+          FROM TB_PAYMENT
+        <include refid="paymentSearchCondition"/>
+    </select>
+
+    <!-- ============================================================
+         UPDATE: 납입 처리 (UNPAID → PAID)
+         - PAY_DTM   : SYSDATE (실제 납입 처리 시점)
+         - PAY_AMT   : 실납입 금액 (서비스 레이어에서 설정)
+         - STATUS_CD : 'PAID' (서비스 레이어에서 설정)
+         - UPD_DTM   : SYSDATE 자동 갱신
+    ============================================================ -->
+    <update id="updatePaymentPaid" parameterType="com.dbinc.sample.domain.payment.dto.PaymentRequestDto">
+        UPDATE TB_PAYMENT
+           SET PAY_DTM       = SYSDATE
+             , PAY_AMT       = #{payAmt}
+             , STATUS_CD     = #{statusCd}
+             , PAY_METHOD_CD = #{payMethodCd}
+             , UPD_DTM       = SYSDATE
+             , UPD_ID        = #{updId}
+         WHERE PAYMENT_SEQ   = #{paymentSeq}
+           AND STATUS_CD     IN ('UNPAID', 'OVERDUE')
+    </update>
+
+    <!-- ============================================================
+         UPDATE: 연체 전환 배치 (UNPAID → OVERDUE)
+         - 납입 기한(DUE_DTM) 초과된 UNPAID 건을 OVERDUE 로 일괄 전환
+         - 배치 규칙: DUE_DTM < SYSDATE AND STATUS_CD = 'UNPAID'
+         - 대상: POLICY_SEQ 지정 시 단일 계약 범위, NULL 시 전체 대상
+         - UPD_DTM : SYSDATE 자동 갱신
+    ============================================================ -->
+    <update id="updatePaymentsToOverdue" parameterType="com.dbinc.sample.domain.payment.dto.PaymentSearchDto">
+        UPDATE TB_PAYMENT
+           SET STATUS_CD = 'OVERDUE'
+             , UPD_DTM   = SYSDATE
+             , UPD_ID    = #{updId}
+         WHERE STATUS_CD = 'UNPAID'
+           AND DUE_DTM   <![CDATA[ < ]]> SYSDATE
+        <if test="policySeq != null">
+           AND POLICY_SEQ = #{policySeq}
+        </if>
+    </update>
+
+</mapper>

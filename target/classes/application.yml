@@ -1,0 +1,24 @@
+spring:
+  datasource:
+    # Oracle 19c 접속 정보 — 환경에 맞게 수정
+    url: jdbc:oracle:thin:@localhost:1521:XE
+    username: your_username
+    password: your_password
+    driver-class-name: oracle.jdbc.OracleDriver
+
+mybatis:
+  # Mapper XML 위치 (mapper/ 하위 모든 XML)
+  mapper-locations: classpath:mapper/**/*.xml
+  # DTO 패키지 — 짧은 클래스명으로 resultType 작성 가능
+  type-aliases-package: com.dbinc.sample.domain
+  configuration:
+    # 스네이크 케이스(컬럼) ↔ 카멜 케이스(필드) 자동 매핑
+    map-underscore-to-camel-case: true
+    # JDBC NULL 처리 — Oracle NUMBER/VARCHAR2 NULL 정상 바인딩
+    jdbc-type-for-null: NULL
+
+logging:
+  level:
+    com.dbinc.sample: DEBUG
+    # MyBatis SQL 로그 (개발 환경에서만 사용)
+    com.dbinc.sample.domain.claim.mapper: TRACE
